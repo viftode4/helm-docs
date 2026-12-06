@@ -230,3 +230,59 @@ func TestIncludesVersionFooter(t *testing.T) {
 		t.Errorf("generated documentation must contain the helm-docs version footer, got %s", doc)
 	}
 }
+
+func TestFailingChartDoesNotStopOthers(t *testing.T) {
+	root := t.TempDir()
+	mk := func(name, tmpl string) {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"Chart.yaml":       "apiVersion: v2\nname: " + name + "\nversion: 0.1.0\n",
+			"values.yaml":      "a: 1\n",
+			"README.md.gotmpl": tmpl,
+		}
+		for f, c := range files {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(c), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mk("a-broken", "{{ .InvalidSyntax }\n")
+	mk("b-good", "# {{ .Name }}\n")
+
+	if err := viper.BindFlagValues(testFlagSet{
+		"chart-search-root":          root,
+		"template-files":             "README.md.gotmpl",
+		"values-file":                "values.yaml",
+		"output-file":                "README.md",
+		"ignore-file":                ".helmdocsignore",
+		"log-level":                  "warn",
+		"sort-values-order":          document.AlphaNumSortOrder,
+		"sort-sections-order":        document.AlphaNumSortOrder,
+		"document-dependency-values": false,
+		"skip-version-footer":        true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	infos, err := readDocumentationInfoByChartPath(root, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := writeDocumentation(root, infos, false, 1)
+	if failed != 1 {
+		t.Errorf("expected exactly 1 failed chart, got %d", failed)
+	}
+	if _, err := os.Stat(filepath.Join(root, "a-broken", "README.md")); err == nil {
+		t.Errorf("failing chart must not get a README")
+	}
+	got, err := os.ReadFile(filepath.Join(root, "b-good", "README.md"))
+	if err != nil {
+		t.Fatalf("the chart after the failing one was not generated: %v", err)
+	}
+	if !strings.Contains(string(got), "b-good") {
+		t.Errorf("unexpected README for b-good: %q", got)
+	}
+}
