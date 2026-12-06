@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -142,7 +143,8 @@ func getChartToGenerate(documentationInfoByChartPath map[string]helm.ChartDocume
 	return documentationInfoToGenerate
 }
 
-func writeDocumentation(chartSearchRoot string, documentationInfoByChartPath map[string]helm.ChartDocumentationInfo, dryRun bool, parallelism int) {
+func writeDocumentation(chartSearchRoot string, documentationInfoByChartPath map[string]helm.ChartDocumentationInfo, dryRun bool, parallelism int) int {
+	var failed int32
 	templateFiles := viper.GetStringSlice("template-files")
 	badgeStyle := viper.GetString("badge-style")
 	skipVersionFooter := viper.GetBool("skip-version-footer")
@@ -160,11 +162,15 @@ func writeDocumentation(chartSearchRoot string, documentationInfoByChartPath map
 			dependencyValues, err = document.GetDependencyValues(info, documentationInfoByChartPath)
 			if err != nil {
 				log.Warnf("Error evaluating dependency values for chart %s, skipping: %v", info.ChartDirectory, err)
+				atomic.AddInt32(&failed, 1)
 				return
 			}
 		}
-		document.PrintDocumentation(info, chartSearchRoot, templateFiles, dryRun, version, badgeStyle, dependencyValues, skipVersionFooter)
+		if err = document.PrintDocumentation(info, chartSearchRoot, templateFiles, dryRun, version, badgeStyle, dependencyValues, skipVersionFooter); err != nil {
+			atomic.AddInt32(&failed, 1)
+		}
 	})
+	return int(failed)
 }
 
 func helmDocs(_ *cobra.Command, _ []string) {
@@ -185,7 +191,9 @@ func helmDocs(_ *cobra.Command, _ []string) {
 		log.Fatal(err)
 	}
 
-	writeDocumentation(chartSearchRoot, documentationInfoByChartPath, dryRun, parallelism)
+	if failed := writeDocumentation(chartSearchRoot, documentationInfoByChartPath, dryRun, parallelism); failed > 0 {
+		log.Fatalf("Failed to generate documentation for %d chart(s)", failed)
+	}
 }
 
 func main() {
