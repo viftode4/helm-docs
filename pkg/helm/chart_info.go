@@ -237,6 +237,8 @@ func parseChartValuesFileComments(valuesPath string, contents []byte, values *ya
 	extraLines := make([]string, 0)
 	keyToDescriptions := make(map[string]ChartValueDescription)
 	scanner := bufio.NewScanner(bytes.NewReader(contents))
+	// values files can hold long single lines (embedded certificates, base64 blobs); the default 64KiB token limit would silently stop parsing
+	scanner.Buffer(make([]byte, 0, 64*1024), 64*1024*1024)
 	foundValuesComment := false
 	includeIgnored := viper.GetBool("include-ignored-values")
 	inValueComment := false
